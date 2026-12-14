@@ -50,31 +50,44 @@ def power_models():
     return module
 
 
-def component_inventory(architecture: Any) -> List[Dict[str, Any]]:
-    models = power_models()
+def component_inventory(architecture: Any, models=None, domains=None) -> List[Dict[str, Any]]:
+    if models is None:
+        models = power_models()
     node = str(getattr(architecture, "tech_node", "5nm"))
     cell_area = models.technology_spec(node)["cell_um2_per_kge"] / PNR_UTILIZATION
+    inventory = []
+
+    def add(name, kind, simulator_path, parameters=None):
+        parameters = parameters or {}
+        if kind == "memory":
+            area = parameters["size_bytes"] * 8 * SRAM_BITCELL_UM2[node]
+        elif kind == "light_redmule":
+            height = required_int(architecture, "redmule_ce_height", minimum=1)
+            width = required_int(architecture, "redmule_ce_width", minimum=1)
+            area = (100 + height * width * 8.59) * cell_area
+        else:
+            area = models.logic_area_kge(kind, **parameters) * cell_area
+        if not math.isfinite(area) or area <= 0:
+            raise ValueError(f"invalid area for {name}: {area}")
+        inventory.append(dict(name=name, kind=kind, simulator_path=simulator_path,
+                              parameters=parameters, area_um2=area))
+
+    # Installed targets supply their own component identities and sizes.
+    if domains is not None:
+        for domain in domains:
+            add(**domain)
+        return inventory
+
+    # Standalone exports also support the original, pinned SoftHier tree.
     cores = required_int(architecture, "num_core_per_cluster", minimum=1)
     attached = list(getattr(architecture, "spatz_attaced_core_list", []))
     if len(set(attached)) != len(attached) or any(i not in range(cores) for i in attached):
         raise ValueError("Spatz attachment indices must be unique valid core indices")
     if getattr(architecture, "core_model", "fast") != "fast":
         raise ValueError("expanded thermal mappings currently require core_model='fast'")
-    inventory = []
-
-    def add(name, kind, path, parameters=None, area=None):
-        parameters = parameters or {}
-        if area is None:
-            area = models.logic_area_kge(kind, **parameters) * cell_area
-        if not math.isfinite(area) or area <= 0:
-            raise ValueError(f"invalid area for {name}: {area}")
-        inventory.append(dict(name=name, kind=kind, simulator_path=path,
-                              parameters=parameters, area_um2=area))
-
-    red_kge = 100 + required_int(architecture, "redmule_ce_height", minimum=1) * required_int(architecture, "redmule_ce_width", minimum=1) * 8.59
-    add("redmule", "light_redmule", "/chip/{cluster}/redmule", area=red_kge * cell_area)
+    add("redmule", "light_redmule", "/chip/{cluster}/redmule")
     size = required_int(architecture, "cluster_tcdm_size", minimum=1)
-    add("tcdm", "memory", "/chip/{cluster}/tcdm", {"size_bytes": size}, size * 8 * SRAM_BITCELL_UM2[node])
+    add("tcdm", "memory", "/chip/{cluster}/tcdm", {"size_bytes": size})
     for core in range(cores):
         add(f"pe{core}", "core", f"/chip/{{cluster}}/pe{core}/scalar_power")
         if core in attached:
@@ -94,7 +107,7 @@ def component_inventory(architecture: Any) -> List[Dict[str, Any]]:
                 {"part": part, "data_width_bits": bits})
     for name, field in (("instr_mem", "instruction_mem_size"), ("stack_mem", "cluster_stack_size")):
         size = required_int(architecture, field, minimum=1)
-        add(name, "memory", f"/chip/{{cluster}}/{name}", {"size_bytes": size}, size * 8 * SRAM_BITCELL_UM2[node])
+        add(name, "memory", f"/chip/{{cluster}}/{name}", {"size_bytes": size})
     add("transpose_engine", "transpose", "/chip/{cluster}/transpose_engine", {
         # Architecture bank width is in bits; ClusterArch passes bytes to the
         # transpose model. Keep the physical/power estimate in the same units.
@@ -140,12 +153,16 @@ def build_contract(
     floorplan_rule: str = floorplans.DEFAULT_RULE,
     thermal_config=None,
     dram_power_config=None,
+    models=None,
+    domains=None,
 ) -> dict:
     cluster_columns = required_int(architecture, "num_cluster_x", minimum=1)
     cluster_rows = required_int(architecture, "num_cluster_y", minimum=1)
     cluster_count = cluster_columns * cluster_rows
-    cluster_components, cluster_shape = build_cluster_geometry(architecture, floorplan_rule)
-    inventory = component_inventory(architecture)
+    if models is None:
+        models = power_models()
+    inventory = component_inventory(architecture, models, domains)
+    cluster_components, cluster_shape = floorplans.build_cluster(inventory, floorplan_rule)
     resolved_components = []
 
     clusters = {}
@@ -207,11 +224,11 @@ def build_contract(
             "technology_node": str(getattr(architecture, "tech_node", "5nm")),
             "power_model_profile": power_profile,
             "component_power_model_version": 2,
-            "power_voltage_v": power_models().technology_spec(str(getattr(architecture, "tech_node", "5nm")))["nominal_voltage_v"],
+            "power_voltage_v": models.technology_spec(str(getattr(architecture, "tech_node", "5nm")))["nominal_voltage_v"],
             "power_frequency_hz": 1_000_000_000,
             "power_estimate_scale": float(getattr(architecture, "power_estimate_scale", 1.0)),
             "components": resolved_components,
-            "power_model_specs": {name: power_models().model_spec(name) for name in
+            "power_model_specs": {name: models.model_spec(name) for name in
                 ("technology", "core", "spatz", "idma", "floonoc", "transpose", "memory", "light_redmule")},
             "floorplan_rule": floorplan_rule,
             "floorplan_method": floorplans.get_rule(floorplan_rule).DESCRIPTION,

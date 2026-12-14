@@ -4,6 +4,10 @@ SoftHier-3D-ICE couples a simulator power provider to a local 3D-ICE thermal
 workflow. SoftHier is the default provider, while geometry generation and the
 3D-ICE hook consume a simulator-neutral JSON contract.
 
+For a GVSoC installation with optional thermal simulation, see
+[Run 3D-ICE as a GVSoC plugin](GVSOC_PLUGIN.md). The plugin uses a separate
+Python installation step and keeps solver dependencies outside GVSoC.
+
 Unless noted otherwise, run commands from the repository root.
 
 ## OS Requirements

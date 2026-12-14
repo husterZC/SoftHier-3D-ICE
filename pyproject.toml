@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gvsoc-3dice"
+version = "0.1.0"
+description = "3D-ICE thermal co-simulation plugin for GVSoC"
+requires-python = ">=3.10"
+
+[project.entry-points."gvsoc.thermal"]
+"3dice" = "gvsoc_3dice.plugin:session"
+
+[project.scripts]
+gvsoc-3dice-hook = "gvsoc_3dice.plugin:hook_main"
+
+[tool.setuptools]
+packages = ["gvsoc_3dice"]
+package-dir = {gvsoc_3dice = "Interface_scripts"}
+
+[tool.setuptools.package-data]
+gvsoc_3dice = [
+    "co-simulation/3dice_power_hook.py",
+    "co-simulation/generate_power_hook_config.py",
+    "co-simulation/ice_trace_adapter.py",
+    "geometry_generator/*.py",
+    "providers/softhier/export_system_config.py",
+    "providers/softhier/thermal_config.py",
+    "providers/softhier/native/power_config.py",
+    "providers/softhier/floorplans/*.py",
+]
